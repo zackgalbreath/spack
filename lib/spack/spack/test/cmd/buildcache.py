@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 
 import errno
+import io
 import json
 import os
 import pathlib
@@ -1527,6 +1528,108 @@ def test_buildcache_create_view_overwrite(
     hashes_in_view = read_specs_in_index(mirror_directory, "test_view")
     # Assert all of the hashes for mpileaks_1_hashes exist in the view, and no other hashes
     assert hashes_in_view == mpileaks_1_hashes
+
+
+def specs_in_buildcache_in_index(mirror_directory, view):
+    """Hashes of the entries a view index marks as in the build cache"""
+    mirror_metadata = spack.binary_distribution.MirrorMetadata(
+        f"file://{mirror_directory}", spack.mirrors.mirror.SUPPORTED_URL_LAYOUT_VERSIONS[0], view
+    )
+    fetcher = spack.binary_distribution.DefaultIndexHandler(mirror_metadata, None)
+    installs = json.loads(fetcher.conditional_fetch().data)["database"]["installs"]
+    return {h for h, record in installs.items() if record.get("in_buildcache")}
+
+
+def test_buildcache_create_view_append_newer_than(
+    tmp_path, mutable_config, mutable_database, mutable_mock_env_path
+):
+    mirror_directory = str(tmp_path)
+    mirror("add", "--unsigned", "my-mirror", mirror_directory)
+
+    mpileaks_specs = mutable_database.query_local("mpileaks")
+    assert len(mpileaks_specs) == 3
+    for s in mpileaks_specs:
+        buildcache("push", "my-mirror", s.format("{/hash}"))
+
+    # Build a view holding every pushed spec
+    for s in mpileaks_specs:
+        _, extra_args = args_for_env_by_path(s)
+        buildcache("update-index", "-y", "--append", "-n", "test_view", "my-mirror", *extra_args)
+    pushed = specs_in_buildcache_in_index(mirror_directory, "test_view")
+
+    # Every manifest is older than the cutoff, except the one for mpileaks_specs[1], at it
+    cutoff = int(datetime.now().timestamp()) - 3600
+    old = cutoff - 3600
+    manifests = pathlib.Path(mirror_directory, "v3", "manifests", "spec")
+    for manifest in manifests.rglob("*.spec.manifest.json"):
+        os.utime(manifest, (old, old))
+    new_spec, deleted_spec = mpileaks_specs[1], mpileaks_specs[2]
+    new_manifest = URLBuildcacheEntry.get_manifest_url(new_spec, f"file://{mirror_directory}")
+    os.utime(url_util.local_file_path(new_manifest), (cutoff, cutoff))
+    deleted_manifest = URLBuildcacheEntry.get_manifest_url(
+        deleted_spec, f"file://{mirror_directory}"
+    )
+    os.remove(url_util.local_file_path(deleted_manifest))
+
+    # Old entries from the sources are kept, other old ones are dropped
+    _, extra_args = args_for_env_by_path(mpileaks_specs[0])
+    update_args = ["update-index", "-y", "--append-newer-than", str(cutoff), "--name", "test_view"]
+    buildcache(*update_args, "my-mirror", *extra_args)
+    # and so are the dependencies of new_spec
+    new_closure = {s.dag_hash() for s in new_spec.traverse()} & pushed
+    expected = {s.dag_hash() for s in mpileaks_specs[0].traverse()} & pushed | new_closure
+    assert deleted_spec.dag_hash() not in expected
+    assert specs_in_buildcache_in_index(mirror_directory, "test_view") == expected
+
+    # Without sources, only entries newer than the cutoff and their dependencies are kept
+    _, extra_args = args_for_env_by_path(None)
+    buildcache(*update_args, "my-mirror", *extra_args)
+    assert new_closure != expected
+    assert specs_in_buildcache_in_index(mirror_directory, "test_view") == new_closure
+
+
+def test_read_recent_entries_pushed_after_listing(tmp_path, mutable_config, mutable_database):
+    mirror_directory = tmp_path / "mirror"
+    mirror_url = f"file://{mirror_directory}"
+    mirror("add", "--unsigned", "my-mirror", str(mirror_directory))
+    root = mutable_database.query_local("mpileaks")[0]
+    buildcache("push", "--update-index", "my-mirror", root.format("{/hash}"))
+
+    mirror_metadata = spack.binary_distribution.MirrorMetadata(
+        mirror_url, spack.mirrors.mirror.SUPPORTED_URL_LAYOUT_VERSIONS[0]
+    )
+    fetcher = spack.binary_distribution.DefaultIndexHandler(mirror_metadata, None)
+    index = fetcher.conditional_fetch().data
+    in_buildcache = {
+        h for h, r in json.loads(index)["database"]["installs"].items() if r.get("in_buildcache")
+    }
+
+    # The listing holds old mtimes and misses the root, as if it was pushed after listing
+    cutoff = datetime.now().timestamp() - 3600
+    listing, _ = get_entries_from_cache(mirror_url, BuildcacheComponent.SPEC)
+    listing = {f: cutoff - 3600 for f in listing if root.dag_hash() not in f}
+    assert len(listing) == len(in_buildcache) - 1
+
+    db = spack.binary_distribution.BuildCacheDatabase(str(tmp_path / "db"))
+    db._write()
+    spack.binary_distribution._read_recent_entries(
+        io.StringIO(index), db, mirror_url, listing, cutoff, lambda h: False
+    )
+    # The root's manifest is stat'd and newer, so it's kept along with its dependencies
+    assert {h for h, r in db._data.items() if r.in_buildcache} == in_buildcache
+
+
+def test_buildcache_create_view_append_newer_than_errors(tmp_path, mutable_config):
+    mirror("add", "--unsigned", "my-mirror", str(tmp_path))
+    with pytest.raises(spack.error.SpackError, match="--append-newer-than"):
+        buildcache(
+            "update-index", "--force", "--append-newer-than", "0", "-n", "test_view", "my-mirror"
+        )
+    for value in ("nan", "inf"):
+        with pytest.raises(spack.main.SpackCommandError):
+            buildcache(
+                "update-index", "--append-newer-than", value, "-n", "test_view", "my-mirror"
+            )
 
 
 def test_buildcache_create_view_non_active_env(
