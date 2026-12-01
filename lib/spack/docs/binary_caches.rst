@@ -219,6 +219,22 @@ The ``--append`` option will first read the existing index, and then add the new
    In the case where multiple writers are appending to the same view, the result will only include the state of the last to write.
    When using ``--append`` for build cache workflows it is up to the user to correctly serialize the update operations.
 
+``--append`` never removes entries, so a view that is only appended to keeps specs that were deleted or have gone out of use.
+``--append-newer-than TIME`` appends too, but keeps a current entry only if its spec manifest still exists and is no older than ``TIME``, in seconds since the epoch.
+Entries for specs the sources list, and the dependencies of every kept entry, are kept while their manifests exist.
+This rebuilds a view from its sources while keeping specs that other writers pushed after ``TIME``:
+
+.. code-block:: console
+
+   $ started=$(date +%s)
+   $ # ... prune the build cache ...
+   $ spack buildcache update-index -y --append-newer-than "$started" --name my-view my-mirror my-stack
+
+.. note::
+
+   Only pushing a spec updates its manifest.
+   If another writer appends specs that were already in the build cache to the view after ``TIME``, those entries are dropped, unless the sources list them or they are dependencies of a kept entry.
+
 
 
 List of Popular Build Caches

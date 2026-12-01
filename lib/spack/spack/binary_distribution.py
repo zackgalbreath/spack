@@ -872,12 +872,80 @@ def _lazy_read_spec(
     return None
 
 
+_PARALLEL_STAT_THRESHOLD = 32
+
+
+def _read_recent_entries(
+    stream: IO[str],
+    db: BuildCacheDatabase,
+    mirror_url: str,
+    listing: Dict[str, float],
+    cutoff: float,
+    filter_fn: Callable[[str], bool],
+) -> None:
+    """Add entries of an index whose spec manifest exists and is no older than ``cutoff``,
+    or which ``filter_fn`` selects and are listed, plus their dependencies that still exist."""
+    listed: Dict[str, float] = {}
+    for file, file_mtime in listing.items():
+        with contextlib.suppress(IndexError, ValueError):
+            listed[URLBuildcacheEntry.hash_from_manifest_name(file)] = file_mtime
+
+    with tempfile.TemporaryDirectory(dir=db.root) as tmp:
+        current = BuildCacheDatabase(tmp)
+        current._read_from_stream(stream)
+
+    # Manifest mtimes of current entries still in the build cache
+    mtimes: Dict[str, float] = {}
+    unlisted: List[str] = []  # deleted, or pushed after the listing
+    for spec_hash, record in current._data.items():
+        if not record.in_buildcache:
+            continue
+        if spec_hash in listed:
+            mtimes[spec_hash] = listed[spec_hash]
+        else:
+            unlisted.append(spec_hash)
+
+    if unlisted:
+        urls = [
+            URLBuildcacheEntry.get_manifest_url(current._data[h].spec, mirror_url)
+            for h in unlisted
+        ]
+        # Workers are only worth starting for many stats
+        if len(urls) < _PARALLEL_STAT_THRESHOLD:
+            stats = list(map(web_util.stat_url, urls))
+        else:
+            with spack.util.parallel.make_concurrent_executor() as executor:
+                stats = list(executor.map(web_util.stat_url, urls))
+        for spec_hash, stat in zip(unlisted, stats):
+            if stat is not None:
+                mtimes[spec_hash] = stat[1]
+
+    kept: Dict[str, spack.spec.Spec] = {}
+    for spec_hash, mtime in mtimes.items():
+        if mtime >= cutoff or (spec_hash in listed and filter_fn(spec_hash)):
+            kept[spec_hash] = current._data[spec_hash].spec
+
+    # Kept specs still need their dependencies, however old
+    for spec in list(kept.values()):
+        for dep in spec.traverse(root=False):
+            dep_hash = dep.dag_hash()
+            if dep_hash not in kept and dep_hash in mtimes:
+                kept[dep_hash] = current._data[dep_hash].spec
+
+    for spec_hash, spec in kept.items():
+        db.add(spec)
+        record = db._data[spec_hash]
+        record.in_buildcache = True
+        record.origin = current._data[spec_hash].origin
+
+
 def _url_update_index(
     mirror_metadata: MirrorMetadata,
     tmpdir: str,
     append: bool = False,
     filter_fn: Callable[[str], bool] = lambda x: True,
     spec_by_hash: Callable[[str], Optional[spack.spec.Spec]] = lambda x: None,
+    append_newer_than: Optional[float] = None,
     *,
     config: spack.config.Configuration,
     timer=timer.NULL_TIMER,
@@ -890,6 +958,8 @@ def _url_update_index(
     Args:
         mirror_metadata: Metadata for binary mirror.
         tmpdir: Temporary directory workspace for storing update index data
+        append_newer_than: when appending, keep only current entries whose spec manifest
+            exists and is no older than this time, or which ``filter_fn`` selects
 
     Return:
         None
@@ -927,7 +997,16 @@ def _url_update_index(
             # For appending Load the current state of the index from the cache into the database
             if append:
                 with BINARY_INDEX.read_index(mirror_metadata) as f:
-                    if f is not None:
+                    if f is not None and append_newer_than is not None:
+                        _read_recent_entries(
+                            f,
+                            db,
+                            mirror_metadata.url,
+                            filename_to_mtime_mapping,
+                            append_newer_than,
+                            filter_fn,
+                        )
+                    elif f is not None:
                         db._read_from_stream(f)
 
             try_read_spec = functools.partial(

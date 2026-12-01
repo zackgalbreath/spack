@@ -876,7 +876,7 @@ complete -c spack -n '__fish_spack_using_command buildcache check-index' -l outp
 complete -c spack -n '__fish_spack_using_command buildcache check-index' -l output -s o -r -d 'File to write check details to'
 
 # spack buildcache update-index
-set -g __fish_spack_optspecs_spack_buildcache_update_index h/help n/name= hashes-file= a/append f/force k/keys y/yes-to-all
+set -g __fish_spack_optspecs_spack_buildcache_update_index h/help n/name= hashes-file= a/append f/force append-newer-than= k/keys y/yes-to-all
 
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s h -l help -d 'show this help message and exit'
@@ -888,13 +888,15 @@ complete -c spack -n '__fish_spack_using_command buildcache update-index' -l app
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l append -s a -d 'Append the listed specs to the current view index if it already exists. This operation does not guarantee atomic write and should be run with care.'
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l force -s f -f -a force
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -l force -s f -d 'If a view index already exists, overwrite it and suppress warnings (this is the default for non-view indices)'
+complete -c spack -n '__fish_spack_using_command buildcache update-index' -l append-newer-than -r -f -a append_newer_than
+complete -c spack -n '__fish_spack_using_command buildcache update-index' -l append-newer-than -r -d 'Append, but drop current entries unless their spec manifest exists and is no older than TIME (seconds since the epoch). Entries the sources list, and dependencies of kept entries, are kept while their manifests exist.'
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s k -l keys -f -a keys
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s k -l keys -d 'if provided, key index will be updated as well as package index'
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s y -l yes-to-all -f -a yes_to_all
 complete -c spack -n '__fish_spack_using_command buildcache update-index' -s y -l yes-to-all -d 'assume "yes" is the answer to every confirmation request'
 
 # spack buildcache rebuild-index
-set -g __fish_spack_optspecs_spack_buildcache_rebuild_index h/help n/name= hashes-file= a/append f/force k/keys y/yes-to-all
+set -g __fish_spack_optspecs_spack_buildcache_rebuild_index h/help n/name= hashes-file= a/append f/force append-newer-than= k/keys y/yes-to-all
 
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -s h -l help -f -a help
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -s h -l help -d 'show this help message and exit'
@@ -906,6 +908,8 @@ complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l ap
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l append -s a -d 'Append the listed specs to the current view index if it already exists. This operation does not guarantee atomic write and should be run with care.'
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l force -s f -f -a force
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l force -s f -d 'If a view index already exists, overwrite it and suppress warnings (this is the default for non-view indices)'
+complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l append-newer-than -r -f -a append_newer_than
+complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -l append-newer-than -r -d 'Append, but drop current entries unless their spec manifest exists and is no older than TIME (seconds since the epoch). Entries the sources list, and dependencies of kept entries, are kept while their manifests exist.'
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -s k -l keys -f -a keys
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -s k -l keys -d 'if provided, key index will be updated as well as package index'
 complete -c spack -n '__fish_spack_using_command buildcache rebuild-index' -s y -l yes-to-all -f -a yes_to_all

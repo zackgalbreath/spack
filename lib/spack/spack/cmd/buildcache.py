@@ -6,6 +6,7 @@ import contextlib
 import enum
 import glob
 import json
+import math
 import os
 import sys
 import tempfile
@@ -63,6 +64,13 @@ class ViewUpdateMode(enum.Enum):
     CREATE = enum.auto()
     OVERWRITE = enum.auto()
     APPEND = enum.auto()
+
+
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise argparse.ArgumentTypeError(f"expected a finite number, got {value}")
+    return result
 
 
 def setup_parser(subparser: argparse.ArgumentParser):
@@ -383,6 +391,14 @@ def setup_parser(subparser: argparse.ArgumentParser):
         action="store_true",
         help="If a view index already exists, overwrite it and "
         "suppress warnings (this is the default for non-view indices)",
+    )
+    update_index_view_args.add_argument(
+        "--append-newer-than",
+        type=_finite_float,
+        metavar="TIME",
+        help="Append, but drop current entries unless their spec manifest exists and is no older "
+        "than TIME (seconds since the epoch). Entries the sources list, and dependencies of "
+        "kept entries, are kept while their manifests exist.",
     )
     update_index.add_argument(
         "-k",
@@ -1022,6 +1038,7 @@ def update_view(
     hashes_file: Optional[str] = None,
     update_keys: bool = False,
     yes_to_all: bool = False,
+    append_newer_than: Optional[float] = None,
     parser,
 ):
     """update a buildcache view index"""
@@ -1110,11 +1127,10 @@ def update_view(
                 return e.get_one_by_hash(spec_hash)
         return None
 
-    # If in append mode and there is nothing to
-    # append, skip updating the index, otherwise create
-    # an index regardless of hashes.
-    if hashes or update_mode != ViewUpdateMode.APPEND:
-        if not hashes:
+    # Skip an append with nothing to add, unless old entries may need dropping.
+    # Otherwise create an index regardless of hashes.
+    if hashes or update_mode != ViewUpdateMode.APPEND or append_newer_than is not None:
+        if not hashes and append_newer_than is None:
             # This has to be a tty.warn or else the output is lost for tests
             tty.warn("No specs found for view, creating an empty index")
 
@@ -1127,6 +1143,7 @@ def update_view(
                 update_mode == ViewUpdateMode.APPEND,
                 filter_fn=filter_fn,
                 spec_by_hash=_spec_by_hash,
+                append_newer_than=append_newer_than,
                 config=spack.config.CONFIG,
             )
 
@@ -1278,8 +1295,9 @@ def update_index_fn(args):
 
     t = timer_mod.Timer() if tty.is_verbose() else timer_mod.NullTimer()
 
+    appending = args.append or args.append_newer_than is not None
     update_view_index = (
-        args.append
+        appending
         or args.force
         or args.name
         or args.sources
@@ -1288,10 +1306,12 @@ def update_index_fn(args):
     )
 
     if update_view_index:
+        if args.force and appending:
+            raise spack.error.SpackError("--force can't be combined with --append-newer-than")
         update_mode = ViewUpdateMode.CREATE
         if args.force:
             update_mode = ViewUpdateMode.OVERWRITE
-        elif args.append:
+        elif appending:
             update_mode = ViewUpdateMode.APPEND
 
         return update_view(
@@ -1302,6 +1322,7 @@ def update_index_fn(args):
             hashes_file=args.hashes_file,
             update_keys=args.keys,
             yes_to_all=args.yes_to_all,
+            append_newer_than=args.append_newer_than,
             parser=args.subparser,
         )
     else:
